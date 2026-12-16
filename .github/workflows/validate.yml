@@ -1,0 +1,59 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate SKILL.md frontmatter
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          text = Path("SKILL.md").read_text(encoding="utf-8")
+          assert text.startswith("---\n"), "SKILL.md must start with YAML frontmatter"
+          front = text.split("---", 2)[1]
+          for field in ("name:", "description:", "version:"):
+              assert field in front, f"missing frontmatter field: {field}"
+          print("SKILL.md frontmatter is valid")
+          PY
+
+      - name: Validate example settings
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          lines = Path("examples/.env.default").read_text(encoding="utf-8").splitlines()
+          keys = []
+          for i, line in enumerate(lines):
+              if not line or line.startswith("#"):
+                  continue
+              assert "=" in line, f"malformed line {i + 1}: {line!r}"
+              key, value = line.split("=", 1)
+              assert re.fullmatch(r"[A-Z][A-Z0-9_]*", key), f"bad key: {key!r}"
+              assert key not in keys, f"duplicate key: {key}"
+              assert value == value.strip(), f"whitespace in value: {key}"
+              prev = lines[i - 1] if i else ""
+              assert prev.startswith("#"), f"{key} has no description comment"
+              if prev == "# secret":
+                  assert value == "", f"secret {key} must have an empty default"
+              keys.append(key)
+
+          docs = Path("examples/README.md").read_text(encoding="utf-8")
+          for key in keys:
+              assert f"`{key}`" in docs, f"{key} is missing from the docs table"
+          print(f"validated {len(keys)} example settings")
+          PY
+
+      - name: Ensure no local .env files are tracked
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$'; then
+            echo "Tracked .env file found" >&2
+            exit 1
+          fi
